@@ -221,6 +221,52 @@ const appContent = {
                 </div>
             </div>
         `
+    },
+    'windows-update': {
+        title: 'Windows Update',
+        icon: 'https://win98icons.alexmeub.com/icons/png/windows_update_large-1.png',
+        type: 'update',
+        render: () => `
+            <div style="padding: 15px; display: flex; flex-direction: column; background: #c0c0c0; height: 100%; width: 100%; box-sizing: border-box; font-family: 'Segoe UI', sans-serif;">
+                <div style="display: flex; align-items: flex-start; margin-bottom: 20px;">
+                    <img src="https://win98icons.alexmeub.com/icons/png/windows_update_large-1.png" style="width: 32px; height: 32px; margin-right: 15px;">
+                    <div>
+                        <h3 style="margin: 0 0 10px 0; font-size: 16px;">Windows Update</h3>
+                        <p style="margin: 0; font-size: 12px;">Setup is checking for available updates on your computer.</p>
+                        <p style="margin: 10px 0 0 0; font-size: 12px;">Please wait while Setup searches for updates. This will take several minutes.</p>
+                    </div>
+                </div>
+                <div style="margin-top: 10px; width: 100%;">
+                    <p style="font-size: 12px; margin-bottom: 5px;">Checking for updates...</p>
+                    <div class="win98-progress-container">
+                        <div class="win98-progress-inner">
+                            <div class="win98-progress-fill" onanimationend="showUpdateComplete()"></div>
+                        </div>
+                    </div>
+                </div>
+                <div style="margin-top: auto; padding-top: 20px; display: flex; justify-content: flex-end; gap: 5px;">
+                    <button class="win98-btn" disabled>&lt; Back</button>
+                    <button class="win98-btn" disabled>Next &gt;</button>
+                    <button class="win98-btn" onclick="closeWindow('windows-update')">Cancel</button>
+                </div>
+            </div>
+        `
+    },
+    'update-complete': {
+        title: 'Windows Update',
+        icon: 'https://win98icons.alexmeub.com/icons/png/msg_information-0.png',
+        type: 'dialog',
+        render: () => `
+            <div style="padding: 15px; display: flex; flex-direction: column; background: #c0c0c0; height: 100%; width: 100%; box-sizing: border-box; font-family: 'Segoe UI', sans-serif;">
+                <div style="display: flex; align-items: center; margin-bottom: 20px; gap: 15px;">
+                    <img src="https://win98icons.alexmeub.com/icons/png/msg_information-0.png" style="width: 32px; height: 32px;">
+                    <p style="margin: 0; font-size: 13px;">No updates found for your computer.</p>
+                </div>
+                <div style="margin-top: auto; display: flex; justify-content: center;">
+                    <button class="win98-btn" onclick="closeWindow('update-complete')" style="width: 80px;">OK</button>
+                </div>
+            </div>
+        `
     }
 };
 
@@ -280,6 +326,34 @@ function closeWindow(appId) {
     if (win) win.remove();
     const taskItem = document.getElementById(`taskbar-${appId}`);
     if (taskItem) taskItem.remove();
+
+    if (appId === 'update-complete') {
+        closeWindow('windows-update');
+    }
+}
+
+function showUpdateComplete() {
+    openWindow('update-complete');
+    const updateWin = document.getElementById('window-windows-update');
+    if (updateWin) {
+        const overlay = document.createElement('div');
+        overlay.style.position = 'absolute';
+        overlay.style.top = '0';
+        overlay.style.left = '0';
+        overlay.style.width = '100%';
+        overlay.style.height = '100%';
+        overlay.style.zIndex = '100';
+        updateWin.appendChild(overlay);
+
+        const completeWin = document.getElementById('window-update-complete');
+        if (completeWin) {
+            const rect = updateWin.getBoundingClientRect();
+            completeWin.style.left = `${Math.max(0, rect.left + rect.width / 2 - 125)}px`;
+            completeWin.style.top = `${Math.max(0, rect.top + rect.height / 2 - 60)}px`;
+            completeWin.style.width = '250px';
+            completeWin.style.height = 'auto';
+        }
+    }
 }
 
 function bringToFront(appId) {
@@ -287,6 +361,14 @@ function bringToFront(appId) {
     if (win) {
         win.style.zIndex = ++zIndexCounter;
         updateTaskbarActiveState(appId);
+
+        if (appId === 'windows-update') {
+            const popup = document.getElementById('window-update-complete');
+            if (popup) {
+                popup.style.zIndex = ++zIndexCounter;
+                updateTaskbarActiveState('update-complete');
+            }
+        }
     }
 }
 

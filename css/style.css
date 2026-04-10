@@ -800,3 +800,35 @@ body {
     width: 14px;
     height: 14px;
 }
+
+/* Update Progress Bar */
+.win98-progress-container {
+    border: 2px solid #808080;
+    border-right-color: #fff;
+    border-bottom-color: #fff;
+    background: #c0c0c0;
+    height: 22px;
+    width: 100%;
+    padding: 2px;
+    box-sizing: border-box;
+}
+
+.win98-progress-inner {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    position: relative;
+    background: #fff;
+}
+
+.win98-progress-fill {
+    height: 100%;
+    background-image: repeating-linear-gradient(to right, #000080, #000080 10px, transparent 10px, transparent 12px);
+    animation: win98-fill 6s linear forwards;
+}
+
+@keyframes win98-fill {
+    0% { width: 0%; }
+    95% { width: 100%; }
+    100% { width: 100%; }
+}

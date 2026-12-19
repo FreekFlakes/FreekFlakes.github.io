@@ -1,52 +1,68 @@
--- Korea.exe: table for the travel plans.
--- Run this once in Supabase: Dashboard > SQL Editor > New query > paste > Run.
+-- Korea.exe: one shared trip for every account.
+-- Run this in Supabase: Dashboard > SQL Editor > New query > paste > Run.
+-- It is safe to run again.
 --
--- Each logged-in user has exactly one row with their own plans. Row Level
--- Security makes sure a user can only read and change their own row; without
--- logging in nothing can be read.
+-- Everyone who can log in reads and edits the same plans. Only people you
+-- add under Authentication > Users can log in, as long as "Allow new users
+-- to sign up" stays OFF. Visitors who are not logged in cannot read anything.
 
-create table if not exists public.korea_plans (
-    user_id    uuid primary key default auth.uid() references auth.users (id) on delete cascade,
-    content    text not null default '',
-    updated_at timestamptz not null default now()
+create table if not exists public.korea_trip (
+    id               int primary key default 1 check (id = 1),  -- exactly one shared row
+    content          text not null default '',
+    updated_at       timestamptz not null default now(),
+    updated_by_email text
 );
 
-alter table public.korea_plans enable row level security;
+alter table public.korea_trip enable row level security;
 
--- Logged-in users may use the table (the policies below limit them to their
--- own row). Anonymous visitors get no access at all.
-grant select, insert, update on public.korea_plans to authenticated;
-revoke all on public.korea_plans from anon;
+grant select, insert, update on public.korea_trip to authenticated;
+revoke all on public.korea_trip from anon;
 
-drop policy if exists "Read own plans" on public.korea_plans;
-create policy "Read own plans" on public.korea_plans
+drop policy if exists "Logged-in users read the trip" on public.korea_trip;
+create policy "Logged-in users read the trip" on public.korea_trip
     for select to authenticated
-    using ((select auth.uid()) = user_id);
+    using (true);
 
-drop policy if exists "Create own plans" on public.korea_plans;
-create policy "Create own plans" on public.korea_plans
+drop policy if exists "Logged-in users create the trip" on public.korea_trip;
+create policy "Logged-in users create the trip" on public.korea_trip
     for insert to authenticated
-    with check ((select auth.uid()) = user_id);
+    with check (true);
 
-drop policy if exists "Update own plans" on public.korea_plans;
-create policy "Update own plans" on public.korea_plans
+drop policy if exists "Logged-in users update the trip" on public.korea_trip;
+create policy "Logged-in users update the trip" on public.korea_trip
     for update to authenticated
-    using ((select auth.uid()) = user_id)
-    with check ((select auth.uid()) = user_id);
+    using (true)
+    with check (true);
 
--- Keep updated_at current on every save
-create or replace function public.korea_plans_touch()
+-- The server records when and by whom the trip was last saved
+create or replace function public.korea_trip_touch()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
     new.updated_at = now();
+    new.updated_by_email = auth.jwt() ->> 'email';
     return new;
 end;
 $$;
 
-drop trigger if exists korea_plans_touch on public.korea_plans;
-create trigger korea_plans_touch
-    before update on public.korea_plans
-    for each row execute function public.korea_plans_touch();
+drop trigger if exists korea_trip_touch on public.korea_trip;
+create trigger korea_trip_touch
+    before insert or update on public.korea_trip
+    for each row execute function public.korea_trip_touch();
+
+-- One-time move: copy the most recently saved personal plans (from the
+-- earlier per-account version of Korea.exe) into the shared trip.
+do $$
+begin
+    if to_regclass('public.korea_plans') is not null then
+        insert into public.korea_trip (id, content)
+        select 1, content
+        from public.korea_plans
+        order by updated_at desc
+        limit 1
+        on conflict (id) do nothing;
+    end if;
+end;
+$$;

@@ -283,6 +283,7 @@ const appContent = {
         render: () => `
             <div class="menu-bar">
                 <div class="menu-item" onclick="saveKoreaPlans()">Save</div>
+                <div class="menu-item" onclick="reloadKoreaPlans()">Reload</div>
                 <div class="menu-item" onclick="koreaLogOff()">Log Off</div>
             </div>
             <div class="korea-planner">
@@ -716,20 +717,43 @@ async function openKoreaPlans() {
         }
     });
 
+    await loadKoreaTrip();
+}
+
+// The trip is one shared row (id 1) that every account reads and edits.
+// koreaVersion is its updated_at when we loaded or last saved it, so a save
+// can detect that someone else saved in between.
+let koreaVersion = null;
+
+function koreaSavedText(row) {
+    return `Last saved: ${formatKoreaTime(row.updated_at)}${row.updated_by_email ? ` by ${row.updated_by_email}` : ''}`;
+}
+
+async function loadKoreaTrip() {
+    const win = document.getElementById('window-korea-plans');
     const { data, error } = await getKoreaClient()
-        .from('korea_plans')
-        .select('content, updated_at')
+        .from('korea_trip')
+        .select('content, updated_at, updated_by_email')
+        .eq('id', 1)
         .maybeSingle();
 
     if (error) {
         setKoreaStatus(`Could not load plans: ${error.message}`);
-        win.querySelector('.korea-detail').innerHTML = '<p class="korea-loading">Could not load your plans.</p>';
+        win.querySelector('.korea-detail').innerHTML = '<p class="korea-loading">Could not load the plans.</p>';
         return;
     }
 
+    koreaVersion = data ? data.updated_at : null;
     koreaData = parseKoreaContent(data && data.content);
-    selectKoreaPlace('General');
-    setKoreaStatus(data ? `Last saved: ${formatKoreaTime(data.updated_at)}` : 'New plan - not saved yet');
+    koreaDirty = false;
+    selectKoreaPlace(koreaSelected);
+    setKoreaStatus(data ? koreaSavedText(data) : 'New plan - not saved yet');
+}
+
+async function reloadKoreaPlans() {
+    if (koreaDirty && !confirm('Discard your unsaved changes and load the latest saved version?')) return;
+    setKoreaStatus('Loading...');
+    await loadKoreaTrip();
 }
 
 async function saveKoreaPlans() {
@@ -743,18 +767,47 @@ async function saveKoreaPlans() {
     }
 
     setKoreaStatus('Saving...');
-    const { data, error } = await client
-        .from('korea_plans')
-        .upsert({ user_id: sessionData.session.user.id, content: JSON.stringify(koreaData) })
-        .select('updated_at')
-        .single();
+    const content = JSON.stringify(koreaData);
+    // Only overwrite the version we loaded; otherwise someone else saved in between
+    const query = koreaVersion === null
+        ? client.from('korea_trip').insert({ id: 1, content })
+        : client.from('korea_trip').update({ content }).eq('id', 1).eq('updated_at', koreaVersion);
+    const { data, error } = await query.select('updated_at, updated_by_email');
 
+    const conflict = (error && error.code === '23505') || (!error && data.length === 0);
+    if (conflict) {
+        await resolveKoreaConflict();
+        return;
+    }
     if (error) {
         setKoreaStatus(`Could not save: ${error.message}`);
         return;
     }
+    koreaVersion = data[0].updated_at;
     koreaDirty = false;
-    setKoreaStatus(`Last saved: ${formatKoreaTime(data.updated_at)}`);
+    setKoreaStatus(koreaSavedText(data[0]));
+}
+
+async function resolveKoreaConflict() {
+    const { data: latest } = await getKoreaClient()
+        .from('korea_trip')
+        .select('updated_at, updated_by_email')
+        .eq('id', 1)
+        .maybeSingle();
+    const who = (latest && latest.updated_by_email) || 'Someone else';
+    const when = latest ? ` at ${formatKoreaTime(latest.updated_at)}` : '';
+
+    const overwrite = confirm(
+        `${who} saved the plans${when}, after you opened them.\n\n` +
+        `OK: save your version anyway (their changes will be replaced).\n` +
+        `Cancel: do not save. Use "Reload" to see their version (your unsaved changes will be lost).`);
+
+    if (overwrite && latest) {
+        koreaVersion = latest.updated_at;
+        await saveKoreaPlans();
+    } else {
+        setKoreaStatus(`Not saved: ${who} saved newer changes. Use Reload to see them.`);
+    }
 }
 
 async function koreaLogOff() {
@@ -762,6 +815,7 @@ async function koreaLogOff() {
     koreaDirty = false;
     closeWindow('korea-plans');
     koreaData = null;
+    koreaVersion = null;
     const client = getKoreaClient();
     if (client) await client.auth.signOut();
 }

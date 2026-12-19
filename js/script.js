@@ -333,7 +333,8 @@ const KOREA_TEXT_FIELDS = [
     { id: 'food', label: 'Food & drink', rows: 3 },
     { id: 'notes', label: 'Notes', rows: 3 }
 ];
-const KOREA_ACTIVITY_FIELDS = ['date', 'time', 'desc', 'url'];
+const KOREA_ACTIVITY_FIELDS = ['date', 'time', 'desc', 'url', 'notes'];
+const KOREA_STAY_FIELDS = ['checkIn', 'checkOut', 'name', 'url'];
 const KOREA_GENERAL_TEMPLATE = `Dates:      ...
 Flights:    ...
 
@@ -341,7 +342,7 @@ TO DO / WISHLIST
   - ...
 `;
 
-let koreaData = null;          // { version: 2, general: '', places: { Seoul: { stay, activities, ... } } }
+let koreaData = null;          // { version: 2, general: '', places: { Seoul: { stays: [], activities: [], food, notes } } }
 let koreaSelected = 'General';
 
 function koreaMapSvg() {
@@ -369,17 +370,36 @@ function koreaMapSvg() {
     return svg + '</svg>';
 }
 
-// Normalise a stored location: older versions kept activities as one text field
+function newKoreaId() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// Normalise a stored location. Older versions kept one accommodation as
+// stay/stayUrl text and activities as one text field.
 function normalizeKoreaPlace(place) {
     place = place || {};
+
+    let stays = place.stays;
+    if (!Array.isArray(stays)) {
+        stays = (place.stay || '').trim() || (place.stayUrl || '').trim()
+            ? [{ checkIn: '', checkOut: '', name: place.stay || '', url: place.stayUrl || '' }]
+            : [];
+    }
+
     let activities = place.activities;
     if (typeof activities === 'string') {
         activities = activities.trim() ? [{ date: '', time: '', desc: activities, url: '' }] : [];
     }
+    if (!Array.isArray(activities)) activities = [];
+
+    const withFields = (item, fields) => {
+        const out = { id: item.id || newKoreaId() };
+        fields.forEach(f => { out[f] = item[f] || ''; });
+        return out;
+    };
     return {
-        stay: place.stay || '',
-        stayUrl: place.stayUrl || '',
-        activities: Array.isArray(activities) ? activities : [],
+        stays: stays.map(x => withFields(x, KOREA_STAY_FIELDS)),
+        activities: activities.map(x => withFields(x, KOREA_ACTIVITY_FIELDS)),
         food: place.food || '',
         notes: place.notes || ''
     };
@@ -411,8 +431,9 @@ function koreaPlaceHasContent(id) {
     if (id === 'General') return !!koreaData.general.trim();
     const place = koreaData.places[id];
     if (!place) return false;
-    return ['stay', 'stayUrl', 'food', 'notes'].some(f => place[f].trim()) ||
-        place.activities.some(a => KOREA_ACTIVITY_FIELDS.some(f => (a[f] || '').trim()));
+    const filled = (items, fields) => items.some(x => fields.some(f => x[f].trim()));
+    return !!(place.food.trim() || place.notes.trim()) ||
+        filled(place.stays, KOREA_STAY_FIELDS) || filled(place.activities, KOREA_ACTIVITY_FIELDS);
 }
 
 function updateKoreaPlaceMarks() {
@@ -510,6 +531,81 @@ function koreaLinkButtons(inputSelector) {
                 onclick="openInNewTab(this.closest('.korea-link-row').querySelector('${inputSelector}').value)">&#8599;</button>`;
 }
 
+function markKoreaDirty() {
+    koreaDirty = true;
+    setKoreaStatus('Unsaved changes');
+    updateKoreaPlaceMarks();
+}
+
+const KOREA_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const KOREA_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatKoreaDate(iso) {
+    if (!iso) return '';
+    const [y, m, d] = iso.split('-').map(Number);
+    const date = new Date(y, m - 1, d);
+    return `${KOREA_DAYS[date.getDay()]} ${d} ${KOREA_MONTHS[m - 1]}`;
+}
+
+function koreaNights(stay) {
+    if (!stay.checkIn || !stay.checkOut) return '';
+    const n = Math.round((new Date(stay.checkOut) - new Date(stay.checkIn)) / 864e5);
+    return n > 0 ? `${n} night${n > 1 ? 's' : ''}` : '';
+}
+
+// ---- Accommodation: entries with check-in and check-out dates ----
+
+function renderKoreaStays() {
+    const list = document.querySelector('#window-korea-plans .korea-stays');
+    if (!list) return;
+    const place = getKoreaPlace(koreaSelected);
+    place.stays.sort((x, y) => (x.checkIn || '9999').localeCompare(y.checkIn || '9999'));
+
+    if (!place.stays.length) {
+        list.innerHTML = '<p class="korea-empty">No accommodation yet. Click "+ Add accommodation".</p>';
+        return;
+    }
+    list.innerHTML = place.stays.map(stay => `
+        <div class="korea-stay" data-id="${stay.id}">
+            <label>Check-in <input type="date" data-stay="checkIn"></label>
+            <label>Check-out <input type="date" data-stay="checkOut"></label>
+            <span class="korea-nights"></span>
+            <button type="button" class="win98-btn korea-icon-btn" title="Remove accommodation" onclick="removeKoreaStay('${stay.id}')">X</button>
+            <input type="text" class="korea-stay-name" data-stay="name" placeholder="Name and address" aria-label="Accommodation name">
+            <div class="korea-link-row">
+                <input type="url" data-stay="url" placeholder="Website (e.g. booking link)" aria-label="Accommodation website">
+                ${koreaLinkButtons('[data-stay=url]')}
+            </div>
+        </div>`).join('');
+    // Values are set as properties, so nothing typed is ever parsed as HTML
+    list.querySelectorAll('.korea-stay').forEach(row => {
+        const stay = place.stays.find(x => x.id === row.dataset.id);
+        row.querySelectorAll('[data-stay]').forEach(input => { input.value = stay[input.dataset.stay]; });
+        row.querySelector('.korea-nights').textContent = koreaNights(stay);
+    });
+}
+
+function addKoreaStay() {
+    const place = getKoreaPlace(koreaSelected);
+    const stay = { id: newKoreaId(), checkIn: '', checkOut: '', name: '', url: '' };
+    place.stays.push(stay);
+    renderKoreaStays();
+    document.querySelector(`#window-korea-plans .korea-stay[data-id="${stay.id}"] [data-stay=checkIn]`).focus();
+    markKoreaDirty();
+}
+
+function removeKoreaStay(id) {
+    const place = getKoreaPlace(koreaSelected);
+    const stay = place.stays.find(x => x.id === id);
+    if (!stay) return;
+    if (stay.name.trim() && !confirm(`Remove "${stay.name}"?`)) return;
+    place.stays = place.stays.filter(x => x.id !== id);
+    renderKoreaStays();
+    markKoreaDirty();
+}
+
+// ---- Activities: a compact list; each activity opens in its own window ----
+
 function sortKoreaActivities(place) {
     const key = a => a.date ? `${a.date} ${a.time || '99:99'}` : '9999';
     place.activities.sort((x, y) => key(x).localeCompare(key(y)));
@@ -525,45 +621,137 @@ function renderKoreaActivities() {
         list.innerHTML = '<p class="korea-empty">No activities yet. Click "+ Add activity".</p>';
         return;
     }
-    list.innerHTML = place.activities.map((_, i) => `
-        <div class="korea-activity" data-index="${i}">
-            <input type="date" data-act="date" aria-label="Date">
-            <input type="time" data-act="time" aria-label="Time">
-            <input type="text" data-act="desc" placeholder="Description" aria-label="Description">
-            <button type="button" class="win98-btn korea-icon-btn" title="Remove activity" onclick="removeKoreaActivity(${i})">X</button>
-            <div class="korea-link-row">
-                <input type="url" data-act="url" placeholder="Website (optional)" aria-label="Website">
-                ${koreaLinkButtons('[data-act=url]')}
-            </div>
+    list.innerHTML = place.activities.map(act => `
+        <div class="korea-act-row" data-id="${act.id}" tabindex="0" role="button"
+             onclick="openKoreaActivity('${koreaSelected}', '${act.id}')"
+             onkeydown="if (event.key === 'Enter') openKoreaActivity('${koreaSelected}', '${act.id}')">
+            <span class="korea-act-when"></span>
+            <span class="korea-act-desc"></span>
+            <span class="korea-act-link" title="Has a website"></span>
         </div>`).join('');
-    // Values are set as properties, so nothing typed is ever parsed as HTML
-    list.querySelectorAll('.korea-activity').forEach(row => {
-        const act = place.activities[row.dataset.index];
-        row.querySelectorAll('[data-act]').forEach(input => { input.value = act[input.dataset.act] || ''; });
+    list.querySelectorAll('.korea-act-row').forEach(row => {
+        const act = place.activities.find(x => x.id === row.dataset.id);
+        row.querySelector('.korea-act-when').textContent = [formatKoreaDate(act.date), act.time].filter(Boolean).join(' ') || 'No date';
+        row.querySelector('.korea-act-desc').textContent = act.desc || '(no description)';
+        row.querySelector('.korea-act-link').textContent = act.url.trim() ? '\u{1F517}' : '';
+    });
+}
+
+function koreaActivityWindowId(actId) {
+    return `korea-act-${actId}`;
+}
+
+function koreaActivityTitle(placeId, act) {
+    const place = KOREA_PLACES.find(p => p.id === placeId);
+    return `${act.desc.trim() || 'New activity'} - ${place.name}`;
+}
+
+function openKoreaActivity(placeId, actId) {
+    const act = getKoreaPlace(placeId).activities.find(x => x.id === actId);
+    if (!act) return;
+    const appId = koreaActivityWindowId(actId);
+    if (document.getElementById(`window-${appId}`)) {
+        const existing = document.getElementById(`window-${appId}`);
+        existing.style.display = 'flex';
+        bringToFront(appId);
+        return;
+    }
+
+    appContent[appId] = {
+        title: koreaActivityTitle(placeId, act),
+        icon: 'https://win98icons.alexmeub.com/icons/png/calendar-0.png',
+        type: 'dialog',
+        render: () => `
+            <form class="korea-act-window" onsubmit="event.preventDefault(); closeWindow('${appId}');">
+                <div class="korea-act-grid">
+                    <label for="${appId}-date">Date:</label>
+                    <div class="korea-act-datetime">
+                        <input type="date" id="${appId}-date" data-actfield="date">
+                        <label for="${appId}-time">Time:</label>
+                        <input type="time" id="${appId}-time" data-actfield="time">
+                    </div>
+                    <label for="${appId}-desc">Description:</label>
+                    <input type="text" id="${appId}-desc" data-actfield="desc" placeholder="What are you going to do?">
+                    <label for="${appId}-url">Website:</label>
+                    <div class="korea-link-row">
+                        <input type="url" id="${appId}-url" data-actfield="url" placeholder="https://... (optional)">
+                        ${koreaLinkButtons('[data-actfield=url]')}
+                    </div>
+                    <label for="${appId}-notes">Notes:</label>
+                    <textarea class="korea-field" id="${appId}-notes" data-actfield="notes" rows="7" spellcheck="false" placeholder="Tickets, opening hours, how to get there..."></textarea>
+                </div>
+                <div class="korea-act-buttons">
+                    <button type="button" class="win98-btn" onclick="removeKoreaActivity('${placeId}', '${actId}')">Delete</button>
+                    <span class="korea-act-hint">Changes are saved with Save in Korea.exe (Ctrl+S)</span>
+                    <button type="submit" class="win98-btn">OK</button>
+                </div>
+            </form>`
+    };
+    openWindow(appId);
+
+    const win = document.getElementById(`window-${appId}`);
+    win.classList.add('korea-act-dialog');
+    win.dataset.place = placeId;
+    // Open next to the Korea.exe window, slightly cascaded
+    const main = document.getElementById('window-korea-plans');
+    if (main) {
+        const r = main.getBoundingClientRect();
+        const offset = 24 * (document.querySelectorAll('.korea-act-dialog').length - 1);
+        win.style.left = `${Math.max(0, Math.min(r.left + 300 + offset, window.innerWidth - 460))}px`;
+        win.style.top = `${Math.max(0, r.top + 60 + offset)}px`;
+    }
+    win.querySelectorAll('[data-actfield]').forEach(input => { input.value = act[input.dataset.actfield]; });
+
+    win.addEventListener('input', (e) => {
+        const field = e.target.dataset && e.target.dataset.actfield;
+        if (!field) return;
+        act[field] = e.target.value;
+        if (field === 'desc') {
+            const title = koreaActivityTitle(placeId, act);
+            win.querySelector('.title-bar-text').lastChild.textContent = ` ${title}`;
+            const task = document.getElementById(`taskbar-${appId}`);
+            if (task) task.lastChild.textContent = ` ${title}`;
+        }
+        if (koreaSelected === placeId) renderKoreaActivities();
+        markKoreaDirty();
+    });
+    win.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            saveKoreaPlans();
+        }
+    });
+    win.querySelector('[data-actfield=desc]').focus();
+}
+
+function closeKoreaActivityWindows() {
+    document.querySelectorAll('.korea-act-dialog').forEach(win => {
+        const appId = win.id.replace('window-', '');
+        closeWindow(appId);
+        delete appContent[appId];
     });
 }
 
 function addKoreaActivity() {
     const place = getKoreaPlace(koreaSelected);
-    place.activities.push({ date: '', time: '', desc: '', url: '' });
-    koreaDirty = true;
-    setKoreaStatus('Unsaved changes');
+    const act = { id: newKoreaId(), date: '', time: '', desc: '', url: '', notes: '' };
+    place.activities.push(act);
     renderKoreaActivities();
-    // New entries without a date are listed last
-    const rows = document.querySelectorAll('#window-korea-plans .korea-activity');
-    rows[rows.length - 1].querySelector('[data-act="date"]').focus();
-    updateKoreaPlaceMarks();
+    markKoreaDirty();
+    openKoreaActivity(koreaSelected, act.id);
 }
 
-function removeKoreaActivity(index) {
-    const place = getKoreaPlace(koreaSelected);
-    const act = place.activities[index];
-    if (act && act.desc.trim() && !confirm(`Remove "${act.desc}"?`)) return;
-    place.activities.splice(index, 1);
-    koreaDirty = true;
-    setKoreaStatus('Unsaved changes');
-    renderKoreaActivities();
-    updateKoreaPlaceMarks();
+function removeKoreaActivity(placeId, actId) {
+    const place = getKoreaPlace(placeId);
+    const act = place.activities.find(x => x.id === actId);
+    if (!act) return;
+    if (act.desc.trim() && !confirm(`Remove "${act.desc}"?`)) return;
+    place.activities = place.activities.filter(x => x.id !== actId);
+    const appId = koreaActivityWindowId(actId);
+    closeWindow(appId);
+    delete appContent[appId];
+    if (koreaSelected === placeId) renderKoreaActivities();
+    markKoreaDirty();
 }
 
 function selectKoreaPlace(id) {
@@ -586,11 +774,8 @@ function selectKoreaPlace(id) {
         <h3 class="korea-detail-title">${place.name} <span>${place.ko}</span></h3>
         <fieldset class="korea-group">
             <legend>Accommodation</legend>
-            <textarea class="korea-field" data-field="stay" rows="2" spellcheck="false" placeholder="Name, address, check-in..."></textarea>
-            <div class="korea-link-row">
-                <input type="url" class="korea-field" data-field="stayUrl" placeholder="Website (e.g. booking link)" aria-label="Accommodation website">
-                ${koreaLinkButtons('[data-field=stayUrl]')}
-            </div>
+            <div class="korea-stays"></div>
+            <button type="button" class="win98-btn korea-add-btn" onclick="addKoreaStay()">+ Add accommodation</button>
         </fieldset>
         <fieldset class="korea-group">
             <legend>Activities</legend>
@@ -602,26 +787,27 @@ function selectKoreaPlace(id) {
             <textarea class="korea-field" id="korea-${f.id}" data-field="${f.id}" rows="${f.rows}" spellcheck="false"></textarea>
         `).join('')}`;
     detail.querySelectorAll('[data-field]').forEach(el => { el.value = data[el.dataset.field] || ''; });
+    renderKoreaStays();
     renderKoreaActivities();
     updateKoreaPlaceMarks();
 }
 
 function onKoreaInput(e) {
     if (!koreaData || !e.target.dataset) return;
-    const { field, act } = e.target.dataset;
+    const { field, stay } = e.target.dataset;
     if (field === 'general') {
         koreaData.general = e.target.value;
     } else if (field) {
         getKoreaPlace(koreaSelected)[field] = e.target.value;
-    } else if (act) {
-        const row = e.target.closest('.korea-activity');
-        getKoreaPlace(koreaSelected).activities[row.dataset.index][act] = e.target.value;
+    } else if (stay) {
+        const row = e.target.closest('.korea-stay');
+        const item = getKoreaPlace(koreaSelected).stays.find(x => x.id === row.dataset.id);
+        item[stay] = e.target.value;
+        row.querySelector('.korea-nights').textContent = koreaNights(item);
     } else {
         return;
     }
-    koreaDirty = true;
-    setKoreaStatus('Unsaved changes');
-    updateKoreaPlaceMarks();
+    markKoreaDirty();
 }
 
 let koreaClient = null;
@@ -731,6 +917,7 @@ function koreaSavedText(row) {
 
 async function loadKoreaTrip() {
     const win = document.getElementById('window-korea-plans');
+    closeKoreaActivityWindows(); // they point at the data being replaced
     const { data, error } = await getKoreaClient()
         .from('korea_trip')
         .select('content, updated_at, updated_by_email')
@@ -876,9 +1063,10 @@ function openWindow(appId) {
 }
 
 function closeWindow(appId) {
-    if (appId === 'korea-plans' && koreaDirty) {
-        if (!confirm('You have unsaved changes. Close anyway?')) return;
+    if (appId === 'korea-plans') {
+        if (koreaDirty && !confirm('You have unsaved changes. Close anyway?')) return;
         koreaDirty = false;
+        closeKoreaActivityWindows();
     }
     const win = document.getElementById(`window-${appId}`);
     if (win) win.remove();

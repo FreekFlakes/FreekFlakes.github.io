@@ -1089,19 +1089,84 @@ body {
     gap: 6px;
 }
 
-.korea-activity {
+.korea-activities,
+.korea-stays {
+    display: flex;
+    flex-direction: column;
+}
+
+.korea-stays {
+    gap: 6px;
+}
+
+/* Accommodation entry */
+.korea-stay {
     display: grid;
-    grid-template-columns: 130px 90px 1fr auto;
-    gap: 4px;
+    grid-template-columns: auto auto 1fr auto;
+    align-items: center;
+    gap: 4px 8px;
     padding-bottom: 6px;
     border-bottom: 1px dotted #808080;
 }
 
-.korea-activity .korea-link-row {
+.korea-stay label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    white-space: nowrap;
+}
+
+.korea-stay .korea-stay-name,
+.korea-stay .korea-link-row {
     grid-column: 1 / -1;
 }
 
-.korea-activity input,
+.korea-nights {
+    color: #555;
+}
+
+/* Activity list: click a row to open the activity window */
+.korea-activities {
+    background: #fff;
+    box-shadow: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
+    padding: 3px;
+    max-height: 170px;
+    overflow-y: auto;
+}
+
+.korea-activities .korea-empty {
+    padding: 2px 4px;
+}
+
+.korea-act-row {
+    display: grid;
+    grid-template-columns: 120px 1fr auto;
+    gap: 8px;
+    padding: 2px 4px;
+    cursor: default;
+    outline: none;
+}
+
+.korea-act-row:hover,
+.korea-act-row:focus {
+    background: #000080;
+    color: #fff;
+}
+
+.korea-act-when {
+    white-space: nowrap;
+}
+
+.korea-act-desc {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Inputs inside Korea.exe */
+.korea-stay input,
+.korea-act-window input,
 .korea-link-row input {
     height: 22px;
     box-sizing: border-box;
@@ -1112,6 +1177,58 @@ body {
     box-shadow: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
     outline: none;
     min-width: 0;
+}
+
+/* Activity window */
+.korea-act-dialog {
+    width: 440px;
+}
+
+.korea-act-window {
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 12px;
+}
+
+.korea-act-grid {
+    display: grid;
+    grid-template-columns: 80px 1fr;
+    gap: 6px 8px;
+    align-items: center;
+}
+
+.korea-act-grid > label {
+    margin: 0;
+}
+
+.korea-act-grid > label[for$="-notes"] {
+    align-self: start;
+    padding-top: 4px;
+}
+
+.korea-act-datetime {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.korea-act-datetime label {
+    margin: 0;
+}
+
+.korea-act-buttons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.korea-act-hint {
+    flex-grow: 1;
+    color: #555;
+    font-size: 11px;
+    text-align: center;
 }
 
 .korea-small-btn {

@@ -285,7 +285,15 @@ const appContent = {
                 <div class="menu-item" onclick="saveKoreaPlans()">Save</div>
                 <div class="menu-item" onclick="koreaLogOff()">Log Off</div>
             </div>
-            <textarea class="notepad-body korea-plans-body" spellcheck="false" disabled>Loading...</textarea>
+            <div class="korea-planner">
+                <div class="korea-side">
+                    <div class="korea-map">${koreaMapSvg()}</div>
+                    <div class="korea-places" role="listbox" aria-label="Locations">
+                        ${KOREA_PLACES.map(p => `<div class="korea-place" role="option" data-place="${p.id}" onclick="selectKoreaPlace('${p.id}')">${p.name}</div>`).join('')}
+                    </div>
+                </div>
+                <div class="korea-detail"><p class="korea-loading">Loading plans...</p></div>
+            </div>
             <div class="korea-status-bar"><span class="korea-status">Loading plans...</span></div>
         `
     },
@@ -309,33 +317,124 @@ const appContent = {
 
 // Korea.exe: log in and store the travel plans with Supabase.
 // Connection settings: js/korea-config.js. Database setup: tools/supabase_korea.sql.
-const KOREA_TEMPLATE = `KOREA TRIP
-==========
-
-Dates:      ...
+// Locations on the map. Only geography lives here: this file is public,
+// the actual plans are stored in Supabase.
+const KOREA_PLACES = [
+    { id: 'General', name: 'General notes' },
+    { id: 'Seoul', name: 'Seoul', ko: '서울', color: '#d0293f', lon: 126.98, lat: 37.56, label: [12, -8, 'start'] },
+    { id: 'Busan', name: 'Busan', ko: '부산', color: '#1c63c7', lon: 129.07, lat: 35.18, label: [-12, -10, 'end'] },
+    { id: 'Mokpo', name: 'Mokpo', ko: '목포', color: '#3c4048', lon: 126.45, lat: 34.81, label: [-12, 4, 'end'] },
+    { id: 'Jeju', name: 'Jeju', ko: '제주', color: '#f29a00', lon: 126.53, lat: 33.5, label: [16, -2, 'start'] }
+];
+const KOREA_ROUTE = ['Seoul', 'Busan', 'Mokpo', 'Jeju', 'Mokpo', 'Seoul'];
+const KOREA_FIELDS = [
+    { id: 'stay', label: 'Accommodation', rows: 2 },
+    { id: 'activities', label: 'Activities', rows: 5 },
+    { id: 'food', label: 'Food & drink', rows: 3 },
+    { id: 'notes', label: 'Notes', rows: 3 }
+];
+const KOREA_GENERAL_TEMPLATE = `Dates:      ...
 Flights:    ...
 
-ACCOMMODATION
--------------
-Seoul:      ...
-Busan:      ...
-
-ITINERARY
----------
-Day 1 - Seoul
-  - ...
-
-Day 2 - Seoul
-  - ...
-
 TO DO / WISHLIST
-----------------
-  - ...
-
-NOTES
------
   - ...
 `;
+
+let koreaData = null;          // { version: 2, general: '', places: { Seoul: { stay, activities, ... } } }
+let koreaSelected = 'General';
+
+function koreaMapSvg() {
+    const P = (lon, lat) => [((lon - 125.55) * 60).toFixed(1), ((38.75 - lat) * 74 + 8).toFixed(1)];
+    const coast = [[126.1, 37.7], [126.65, 37.15], [126.15, 36.7], [126.55, 36.05], [126.45, 35.55], [126.15, 34.95], [126.55, 34.35], [127.3, 34.55], [127.75, 34.7], [128.45, 34.85], [129.0, 35.05], [129.4, 35.5], [129.55, 36.1], [129.42, 36.9], [129.1, 37.55], [128.45, 38.55], [127.9, 38.3], [127.1, 38.25], [126.65, 37.85]];
+    const cities = KOREA_PLACES.filter(p => p.lon);
+    const at = id => { const c = cities.find(p => p.id === id); return P(c.lon, c.lat); };
+    const [jx, jy] = P(126.55, 33.38);
+
+    let svg = `<svg viewBox="0 0 310 450" role="img" aria-label="Route map of South Korea">
+        <polygon points="${coast.map(c => P(...c).join(',')).join(' ')}" fill="#eceef1" stroke="#c9ccd1" stroke-width="1.5" stroke-linejoin="round"/>
+        <ellipse cx="${jx}" cy="${jy}" rx="24" ry="11" fill="#eceef1" stroke="#c9ccd1" stroke-width="1.5"/>
+        <path d="M${KOREA_ROUTE.map(id => at(id).join(' ')).join(' L')}" fill="none" stroke="#16181c" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" opacity=".8"/>`;
+    for (const c of cities) {
+        const [x, y] = at(c.id);
+        const [dx, dy, anchor] = c.label;
+        svg += `<g class="korea-city" data-place="${c.id}" onclick="selectKoreaPlace('${c.id}')" tabindex="0" role="button" aria-label="${c.name}">
+            <circle cx="${x}" cy="${y}" r="18" fill="transparent"/>
+            <circle class="korea-city-ring" cx="${x}" cy="${y}" r="14" fill="none" stroke="#000080" stroke-width="2" stroke-dasharray="3 2"/>
+            <circle cx="${x}" cy="${y}" r="9" fill="${c.color}" stroke="#fff" stroke-width="3"/>
+            <text x="${+x + dx}" y="${+y + dy}" text-anchor="${anchor}">${c.name}</text>
+            <text class="korea-ko" x="${+x + dx}" y="${+y + dy + 14}" text-anchor="${anchor}">${c.ko}</text>
+        </g>`;
+    }
+    return svg + '</svg>';
+}
+
+function parseKoreaContent(content) {
+    if (content) {
+        try {
+            const obj = JSON.parse(content);
+            if (obj && obj.version === 2) {
+                return { version: 2, general: obj.general || '', places: obj.places || {} };
+            }
+        } catch (e) { /* older plans were plain text */ }
+        return { version: 2, general: content, places: {} };
+    }
+    return { version: 2, general: KOREA_GENERAL_TEMPLATE, places: {} };
+}
+
+function koreaPlaceHasContent(id) {
+    if (!koreaData) return false;
+    if (id === 'General') return !!koreaData.general.trim();
+    const place = koreaData.places[id] || {};
+    return KOREA_FIELDS.some(f => (place[f.id] || '').trim());
+}
+
+function updateKoreaPlaceMarks() {
+    const win = document.getElementById('window-korea-plans');
+    if (!win) return;
+    win.querySelectorAll('[data-place]').forEach(el => {
+        const id = el.dataset.place;
+        el.classList.toggle('selected', id === koreaSelected);
+        el.classList.toggle('filled', koreaPlaceHasContent(id));
+    });
+}
+
+function selectKoreaPlace(id) {
+    if (!koreaData) return;
+    koreaSelected = id;
+    const detail = document.querySelector('#window-korea-plans .korea-detail');
+    const place = KOREA_PLACES.find(p => p.id === id);
+
+    if (id === 'General') {
+        detail.innerHTML = `
+            <h3 class="korea-detail-title">General notes</h3>
+            <textarea class="korea-field korea-field-general" data-field="general" spellcheck="false"></textarea>`;
+        detail.querySelector('textarea').value = koreaData.general;
+    } else {
+        const data = koreaData.places[id] || {};
+        detail.innerHTML = `
+            <h3 class="korea-detail-title">${place.name} <span>${place.ko}</span></h3>
+            ${KOREA_FIELDS.map(f => `
+                <label for="korea-${f.id}">${f.label}:</label>
+                <textarea class="korea-field" id="korea-${f.id}" data-field="${f.id}" rows="${f.rows}" spellcheck="false"></textarea>
+            `).join('')}`;
+        detail.querySelectorAll('textarea').forEach(t => { t.value = data[t.dataset.field] || ''; });
+    }
+    updateKoreaPlaceMarks();
+}
+
+function onKoreaInput(e) {
+    const field = e.target.dataset && e.target.dataset.field;
+    if (!field || !koreaData) return;
+    if (field === 'general') {
+        koreaData.general = e.target.value;
+    } else {
+        koreaData.places[koreaSelected] = koreaData.places[koreaSelected] || {};
+        koreaData.places[koreaSelected][field] = e.target.value;
+    }
+    koreaDirty = true;
+    setKoreaStatus('Unsaved changes');
+    updateKoreaPlaceMarks();
+}
 
 let koreaClient = null;
 let koreaDirty = false;
@@ -412,17 +511,21 @@ async function koreaLogin(form) {
 
 async function openKoreaPlans() {
     koreaDirty = false;
+    koreaData = null;
+    koreaSelected = 'General';
     openWindow('korea-plans');
-    const textarea = document.querySelector('#window-korea-plans .korea-plans-body');
+    const win = document.getElementById('window-korea-plans');
 
-    textarea.addEventListener('input', () => {
-        koreaDirty = true;
-        setKoreaStatus('Unsaved changes');
-    });
-    textarea.addEventListener('keydown', (e) => {
+    win.addEventListener('input', onKoreaInput);
+    win.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
             e.preventDefault();
             saveKoreaPlans();
+        }
+        // Keyboard support for the map markers
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('korea-city')) {
+            e.preventDefault();
+            selectKoreaPlace(e.target.dataset.place);
         }
     });
 
@@ -433,19 +536,17 @@ async function openKoreaPlans() {
 
     if (error) {
         setKoreaStatus(`Could not load plans: ${error.message}`);
-        textarea.value = '';
+        win.querySelector('.korea-detail').innerHTML = '<p class="korea-loading">Could not load your plans.</p>';
         return;
     }
 
-    textarea.value = data ? data.content : KOREA_TEMPLATE;
-    textarea.disabled = false;
-    textarea.focus();
+    koreaData = parseKoreaContent(data && data.content);
+    selectKoreaPlace('General');
     setKoreaStatus(data ? `Last saved: ${formatKoreaTime(data.updated_at)}` : 'New plan - not saved yet');
 }
 
 async function saveKoreaPlans() {
-    const textarea = document.querySelector('#window-korea-plans .korea-plans-body');
-    if (!textarea || textarea.disabled) return;
+    if (!koreaData) return;
 
     const client = getKoreaClient();
     const { data: sessionData } = await client.auth.getSession();
@@ -457,7 +558,7 @@ async function saveKoreaPlans() {
     setKoreaStatus('Saving...');
     const { data, error } = await client
         .from('korea_plans')
-        .upsert({ user_id: sessionData.session.user.id, content: textarea.value })
+        .upsert({ user_id: sessionData.session.user.id, content: JSON.stringify(koreaData) })
         .select('updated_at')
         .single();
 
@@ -473,6 +574,7 @@ async function koreaLogOff() {
     if (koreaDirty && !confirm('You have unsaved changes. Log off anyway?')) return;
     koreaDirty = false;
     closeWindow('korea-plans');
+    koreaData = null;
     const client = getKoreaClient();
     if (client) await client.auth.signOut();
 }

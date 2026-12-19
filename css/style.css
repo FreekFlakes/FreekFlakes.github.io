@@ -895,17 +895,131 @@ body {
     gap: 6px;
 }
 
-.korea-plans-body {
-    min-width: 480px;
-    min-height: 320px;
-    resize: none;
-    box-sizing: border-box;
-    width: auto;
-    color: #000;
+.korea-planner {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+    height: 470px;
+    min-height: 0;
+    font-size: 12px;
 }
 
-.korea-plans-body:disabled {
-    color: #808080;
+.korea-side {
+    width: 240px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.korea-map,
+.korea-places {
+    background: #fff;
+    box-shadow: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
+    padding: 4px;
+}
+
+.korea-map svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 330px;
+}
+
+.korea-map text {
+    font: 600 12px sans-serif;
+    fill: #16181c;
+    pointer-events: none;
+}
+
+.korea-map .korea-ko {
+    font-weight: 400;
+    font-size: 11px;
+    fill: #686d76;
+}
+
+.korea-city {
+    cursor: pointer;
+    outline: none;
+}
+
+.korea-city-ring {
+    visibility: hidden;
+}
+
+.korea-city:hover .korea-city-ring,
+.korea-city:focus .korea-city-ring,
+.korea-city.selected .korea-city-ring {
+    visibility: visible;
+}
+
+.korea-city.selected text {
+    fill: #000080;
+    text-decoration: underline;
+}
+
+.korea-places {
+    flex-grow: 1;
+    overflow-y: auto;
+}
+
+.korea-place {
+    padding: 2px 4px;
+    cursor: default;
+}
+
+.korea-place.filled::after {
+    content: ' \2713';
+}
+
+.korea-place.selected {
+    background: #000080;
+    color: #fff;
+}
+
+.korea-detail {
+    flex-grow: 1;
+    min-width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    overflow-y: auto;
+}
+
+.korea-detail-title {
+    margin: 0 0 6px;
+    font-size: 16px;
+}
+
+.korea-detail-title span {
+    font-weight: normal;
+    color: #555;
+}
+
+.korea-detail label {
+    margin-top: 4px;
+}
+
+.korea-field {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    font-family: 'Courier New', monospace;
+    font-size: 13px;
+    padding: 4px;
+    border: none;
+    background: #fff;
+    box-shadow: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
+    outline: none;
+}
+
+.korea-field-general {
+    flex-grow: 1;
+    resize: none;
+}
+
+.korea-loading {
+    color: #555;
 }
 
 .korea-status-bar {

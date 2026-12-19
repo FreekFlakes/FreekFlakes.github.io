@@ -71,6 +71,18 @@ body {
     font-family: sans-serif;
 }
 
+/* Maximized window fills the desktop above the taskbar */
+.window-98.maximized {
+    width: 100vw !important;
+    height: calc(100vh - 28px) !important;
+    max-width: none;
+    max-height: none;
+}
+
+.window-98.maximized .resize-handle {
+    display: none;
+}
+
 .title-bar {
     background: linear-gradient(90deg, #000080, #1084d0);
     padding: 3px;

@@ -52,7 +52,7 @@ const appContent = {
         title: 'Notepad',
         icon: 'https://win98icons.alexmeub.com/icons/png/notepad-0.png',
         type: 'notepad',
-        content: 'Raijin (雷神) is a god of lightning, thunder and storms in Japanese mythology/n/n(Select a file from the Lore folder to read more.)',
+        content: 'Raijin (雷神) is a god of lightning, thunder and storms in Japanese mythology\n\n(Select a file from the Lore folder to read more.)',
         render: function () {
             const textContent = this.content || '';
             return `
@@ -298,8 +298,8 @@ function openWindow(appId) {
                 ${app.title}
             </div>
             <div class="title-bar-controls">
-                <button aria-label="Minimize">_</button>
-                <button aria-label="Maximize">□</button>
+                <button aria-label="Minimize" onclick="minimizeWindow('${appId}')">_</button>
+                <button aria-label="Maximize" onclick="maximizeWindow('${appId}')">□</button>
                 <button aria-label="Close" onclick="closeWindow('${appId}')">X</button>
             </div>
         </div>
@@ -390,6 +390,41 @@ function toggleWindow(appId) {
     }
 }
 
+function minimizeWindow(appId) {
+    const win = document.getElementById(`window-${appId}`);
+    if (!win) return;
+    win.style.display = 'none';
+    const taskItem = document.getElementById(`taskbar-${appId}`);
+    if (taskItem) taskItem.classList.remove('active');
+}
+
+function maximizeWindow(appId) {
+    const win = document.getElementById(`window-${appId}`);
+    if (!win) return;
+    const btn = win.querySelector('.title-bar-controls button[aria-label="Maximize"], .title-bar-controls button[aria-label="Restore"]');
+    if (win.classList.contains('maximized')) {
+        // Restore previous position and size
+        win.classList.remove('maximized');
+        win.style.left = win.dataset.prevLeft || '';
+        win.style.top = win.dataset.prevTop || '';
+        win.style.width = win.dataset.prevWidth || '';
+        win.style.height = win.dataset.prevHeight || '';
+        if (btn) { btn.setAttribute('aria-label', 'Maximize'); btn.textContent = '□'; }
+    } else {
+        win.dataset.prevLeft = win.style.left;
+        win.dataset.prevTop = win.style.top;
+        win.dataset.prevWidth = win.style.width;
+        win.dataset.prevHeight = win.style.height;
+        win.classList.add('maximized');
+        win.style.left = '0px';
+        win.style.top = '0px';
+        win.style.width = '';
+        win.style.height = '';
+        if (btn) { btn.setAttribute('aria-label', 'Restore'); btn.textContent = '❐'; }
+    }
+    bringToFront(appId);
+}
+
 function updateTaskbarActiveState(activeAppId) {
     // Remove active class from all
     document.querySelectorAll('.taskbar-app').forEach(el => el.classList.remove('active'));
@@ -451,6 +486,7 @@ function startDrag(e, appId) {
     if (e.target.tagName === 'BUTTON') return;
     e.preventDefault();
     const win = document.getElementById(`window-${appId}`);
+    if (win.classList.contains('maximized')) { bringToFront(appId); return; }
     startDragElement(e, win);
     bringToFront(appId);
 }

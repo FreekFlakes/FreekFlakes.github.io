@@ -898,4 +898,28 @@ body {
 .korea-plans-body {
     min-width: 480px;
     min-height: 320px;
+    resize: none;
+    box-sizing: border-box;
+    width: auto;
+    color: #000;
+}
+
+.korea-plans-body:disabled {
+    color: #808080;
+}
+
+.korea-status-bar {
+    display: flex;
+    height: 20px;
+    margin-top: 2px;
+    font-size: 11px;
+}
+
+.korea-status {
+    flex-grow: 1;
+    padding: 2px 6px;
+    box-shadow: inset -1px -1px #fff, inset 1px 1px #808080;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }

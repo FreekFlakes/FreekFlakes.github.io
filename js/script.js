@@ -260,13 +260,13 @@ const appContent = {
             <form class="korea-login" onsubmit="event.preventDefault(); koreaLogin(this);">
                 <div class="korea-login-top">
                     <img src="https://win98icons.alexmeub.com/icons/png/key_win-0.png" width="32" height="32">
-                    <p>Type a user name and password to open your Korea travel plans.</p>
+                    <p>Type your e-mail address and password to open your Korea travel plans.</p>
                 </div>
                 <div class="korea-login-fields">
-                    <label for="korea-user">User name:</label>
-                    <input type="text" id="korea-user" name="user" value="Traveler" autocomplete="username">
+                    <label for="korea-email">E-mail:</label>
+                    <input type="email" id="korea-email" name="email" autocomplete="username" required autofocus>
                     <label for="korea-password">Password:</label>
-                    <input type="password" id="korea-password" name="password" autocomplete="current-password" autofocus>
+                    <input type="password" id="korea-password" name="password" autocomplete="current-password" required>
                 </div>
                 <p class="korea-login-status" aria-live="polite"></p>
                 <div class="korea-login-buttons">
@@ -282,11 +282,11 @@ const appContent = {
         type: 'notepad',
         render: () => `
             <div class="menu-bar">
-                <div class="menu-item">File</div>
-                <div class="menu-item">View</div>
-                <div class="menu-item" onclick="closeWindow('korea-plans')">Log Off</div>
+                <div class="menu-item" onclick="saveKoreaPlans()">Save</div>
+                <div class="menu-item" onclick="koreaLogOff()">Log Off</div>
             </div>
-            <div class="notepad-body korea-plans-body"></div>
+            <textarea class="notepad-body korea-plans-body" spellcheck="false" disabled>Loading...</textarea>
+            <div class="korea-status-bar"><span class="korea-status">Loading plans...</span></div>
         `
     },
     'update-complete': {
@@ -307,62 +307,174 @@ const appContent = {
     }
 };
 
-// Korea.exe: the plans are stored encrypted (AES-GCM, key from PBKDF2-SHA256)
-// in korea/plans.enc.json and are only decrypted in the browser.
-// Create that file with tools/encrypt_korea.py.
-function base64ToBytes(b64) {
-    return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+// Korea.exe: log in and store the travel plans with Supabase.
+// Connection settings: js/korea-config.js. Database setup: tools/supabase_korea.sql.
+const KOREA_TEMPLATE = `KOREA TRIP
+==========
+
+Dates:      ...
+Flights:    ...
+
+ACCOMMODATION
+-------------
+Seoul:      ...
+Busan:      ...
+
+ITINERARY
+---------
+Day 1 - Seoul
+  - ...
+
+Day 2 - Seoul
+  - ...
+
+TO DO / WISHLIST
+----------------
+  - ...
+
+NOTES
+-----
+  - ...
+`;
+
+let koreaClient = null;
+let koreaDirty = false;
+
+function getKoreaClient() {
+    if (koreaClient) return koreaClient;
+    const cfg = window.KOREA_SUPABASE || {};
+    if (!window.supabase || !cfg.url || !cfg.key || cfg.url.startsWith('YOUR_')) return null;
+    koreaClient = window.supabase.createClient(cfg.url, cfg.key);
+    return koreaClient;
 }
 
-async function decryptKoreaPlans(password) {
-    const response = await fetch('korea/plans.enc.json', { cache: 'no-store' });
-    if (!response.ok) throw new Error('missing');
-    const payload = await response.json();
+function setKoreaStatus(text) {
+    const el = document.querySelector('#window-korea-plans .korea-status');
+    if (el) el.textContent = text;
+}
 
-    const baseKey = await crypto.subtle.importKey(
-        'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
-    const key = await crypto.subtle.deriveKey(
-        { name: 'PBKDF2', hash: 'SHA-256', salt: base64ToBytes(payload.salt), iterations: payload.iterations },
-        baseKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+function formatKoreaTime(iso) {
+    return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
 
-    let plain;
-    try {
-        plain = await crypto.subtle.decrypt(
-            { name: 'AES-GCM', iv: base64ToBytes(payload.iv) }, key, base64ToBytes(payload.data));
-    } catch (e) {
-        throw new Error('password');
+// Desktop icon: go straight to the plans when already logged in
+async function openKorea() {
+    if (document.getElementById('window-korea-plans')) {
+        bringToFront('korea-plans');
+        return;
     }
-    return new TextDecoder().decode(plain);
+    const client = getKoreaClient();
+    if (client) {
+        const { data } = await client.auth.getSession();
+        if (data.session) {
+            openKoreaPlans();
+            return;
+        }
+    }
+    openWindow('korea-login');
+    if (!client) {
+        document.querySelector('#window-korea-login .korea-login-status').textContent =
+            window.supabase ? 'Korea.exe is not configured yet.' : 'Could not load the log on service.';
+    }
 }
 
 async function koreaLogin(form) {
     const status = form.querySelector('.korea-login-status');
     const passwordInput = form.querySelector('input[name="password"]');
     const buttons = form.querySelectorAll('button');
+    const client = getKoreaClient();
 
-    if (!window.crypto || !crypto.subtle) {
-        status.textContent = 'This browser cannot decrypt the plans (HTTPS required).';
+    if (!client) {
+        status.textContent = window.supabase ? 'Korea.exe is not configured yet.' : 'Could not load the log on service.';
         return;
     }
 
-    status.textContent = 'Verifying password...';
+    status.textContent = 'Logging on...';
     buttons.forEach(b => b.disabled = true);
-    try {
-        const text = await decryptKoreaPlans(passwordInput.value);
-        closeWindow('korea-login');
-        closeWindow('korea-plans');
-        openWindow('korea-plans');
-        // textContent, so the plans are never interpreted as HTML
-        document.querySelector('#window-korea-plans .korea-plans-body').textContent = text;
-    } catch (e) {
-        status.textContent = e.message === 'password'
-            ? 'The password is incorrect. Please try again.'
-            : 'No travel plans found on this computer.';
+    const { error } = await client.auth.signInWithPassword({
+        email: form.querySelector('input[name="email"]').value.trim(),
+        password: passwordInput.value
+    });
+    buttons.forEach(b => b.disabled = false);
+
+    if (error) {
+        status.textContent = error.code === 'invalid_credentials'
+            ? 'The e-mail address or password is incorrect.'
+            : `Could not log on: ${error.message}`;
         passwordInput.value = '';
         passwordInput.focus();
-    } finally {
-        buttons.forEach(b => b.disabled = false);
+        return;
     }
+
+    closeWindow('korea-login');
+    openKoreaPlans();
+}
+
+async function openKoreaPlans() {
+    koreaDirty = false;
+    openWindow('korea-plans');
+    const textarea = document.querySelector('#window-korea-plans .korea-plans-body');
+
+    textarea.addEventListener('input', () => {
+        koreaDirty = true;
+        setKoreaStatus('Unsaved changes');
+    });
+    textarea.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            saveKoreaPlans();
+        }
+    });
+
+    const { data, error } = await getKoreaClient()
+        .from('korea_plans')
+        .select('content, updated_at')
+        .maybeSingle();
+
+    if (error) {
+        setKoreaStatus(`Could not load plans: ${error.message}`);
+        textarea.value = '';
+        return;
+    }
+
+    textarea.value = data ? data.content : KOREA_TEMPLATE;
+    textarea.disabled = false;
+    textarea.focus();
+    setKoreaStatus(data ? `Last saved: ${formatKoreaTime(data.updated_at)}` : 'New plan - not saved yet');
+}
+
+async function saveKoreaPlans() {
+    const textarea = document.querySelector('#window-korea-plans .korea-plans-body');
+    if (!textarea || textarea.disabled) return;
+
+    const client = getKoreaClient();
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData.session) {
+        setKoreaStatus('Your session has expired. Copy your text, log off and log on again.');
+        return;
+    }
+
+    setKoreaStatus('Saving...');
+    const { data, error } = await client
+        .from('korea_plans')
+        .upsert({ user_id: sessionData.session.user.id, content: textarea.value })
+        .select('updated_at')
+        .single();
+
+    if (error) {
+        setKoreaStatus(`Could not save: ${error.message}`);
+        return;
+    }
+    koreaDirty = false;
+    setKoreaStatus(`Last saved: ${formatKoreaTime(data.updated_at)}`);
+}
+
+async function koreaLogOff() {
+    if (koreaDirty && !confirm('You have unsaved changes. Log off anyway?')) return;
+    koreaDirty = false;
+    closeWindow('korea-plans');
+    const client = getKoreaClient();
+    if (client) await client.auth.signOut();
 }
 
 function openWindow(appId) {
@@ -421,6 +533,10 @@ function openWindow(appId) {
 }
 
 function closeWindow(appId) {
+    if (appId === 'korea-plans' && koreaDirty) {
+        if (!confirm('You have unsaved changes. Close anyway?')) return;
+        koreaDirty = false;
+    }
     const win = document.getElementById(`window-${appId}`);
     if (win) win.remove();
     const taskItem = document.getElementById(`taskbar-${appId}`);

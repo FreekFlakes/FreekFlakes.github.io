@@ -322,17 +322,17 @@ const appContent = {
 const KOREA_PLACES = [
     { id: 'General', name: 'General notes' },
     { id: 'Seoul', name: 'Seoul', ko: '서울', color: '#d0293f', lon: 126.98, lat: 37.56, label: [12, -8, 'start'] },
-    { id: 'Busan', name: 'Busan', ko: '부산', color: '#1c63c7', lon: 129.07, lat: 35.18, label: [-12, -10, 'end'] },
+    { id: 'Busan', name: 'Busan', ko: '부산', color: '#1c63c7', lon: 129.07, lat: 35.18, label: [14, -4, 'start'] },
     { id: 'Mokpo', name: 'Mokpo', ko: '목포', color: '#3c4048', lon: 126.45, lat: 34.81, label: [-12, 4, 'end'] },
     { id: 'Jeju', name: 'Jeju', ko: '제주', color: '#f29a00', lon: 126.53, lat: 33.5, label: [16, -2, 'start'] }
 ];
 const KOREA_ROUTE = ['Seoul', 'Busan', 'Mokpo', 'Jeju', 'Mokpo', 'Seoul'];
-const KOREA_FIELDS = [
-    { id: 'stay', label: 'Accommodation', rows: 2 },
-    { id: 'activities', label: 'Activities', rows: 5 },
+// Simple text fields per location (accommodation and activities have their own blocks)
+const KOREA_TEXT_FIELDS = [
     { id: 'food', label: 'Food & drink', rows: 3 },
     { id: 'notes', label: 'Notes', rows: 3 }
 ];
+const KOREA_ACTIVITY_FIELDS = ['date', 'time', 'desc', 'url'];
 const KOREA_GENERAL_TEMPLATE = `Dates:      ...
 Flights:    ...
 
@@ -368,24 +368,50 @@ function koreaMapSvg() {
     return svg + '</svg>';
 }
 
+// Normalise a stored location: older versions kept activities as one text field
+function normalizeKoreaPlace(place) {
+    place = place || {};
+    let activities = place.activities;
+    if (typeof activities === 'string') {
+        activities = activities.trim() ? [{ date: '', time: '', desc: activities, url: '' }] : [];
+    }
+    return {
+        stay: place.stay || '',
+        stayUrl: place.stayUrl || '',
+        activities: Array.isArray(activities) ? activities : [],
+        food: place.food || '',
+        notes: place.notes || ''
+    };
+}
+
 function parseKoreaContent(content) {
+    let data = { version: 2, general: KOREA_GENERAL_TEMPLATE, places: {} };
     if (content) {
         try {
             const obj = JSON.parse(content);
-            if (obj && obj.version === 2) {
-                return { version: 2, general: obj.general || '', places: obj.places || {} };
-            }
-        } catch (e) { /* older plans were plain text */ }
-        return { version: 2, general: content, places: {} };
+            data = obj && obj.version === 2
+                ? { version: 2, general: obj.general || '', places: obj.places || {} }
+                : { version: 2, general: content, places: {} };
+        } catch (e) {
+            data = { version: 2, general: content, places: {} }; // older plans were plain text
+        }
     }
-    return { version: 2, general: KOREA_GENERAL_TEMPLATE, places: {} };
+    for (const id of Object.keys(data.places)) data.places[id] = normalizeKoreaPlace(data.places[id]);
+    return data;
+}
+
+function getKoreaPlace(id) {
+    if (!koreaData.places[id]) koreaData.places[id] = normalizeKoreaPlace();
+    return koreaData.places[id];
 }
 
 function koreaPlaceHasContent(id) {
     if (!koreaData) return false;
     if (id === 'General') return !!koreaData.general.trim();
-    const place = koreaData.places[id] || {};
-    return KOREA_FIELDS.some(f => (place[f.id] || '').trim());
+    const place = koreaData.places[id];
+    if (!place) return false;
+    return ['stay', 'stayUrl', 'food', 'notes'].some(f => place[f].trim()) ||
+        place.activities.some(a => KOREA_ACTIVITY_FIELDS.some(f => (a[f] || '').trim()));
 }
 
 function updateKoreaPlaceMarks() {
@@ -396,6 +422,147 @@ function updateKoreaPlaceMarks() {
         el.classList.toggle('selected', id === koreaSelected);
         el.classList.toggle('filled', koreaPlaceHasContent(id));
     });
+}
+
+// Only http(s) links, so a stored value can never run script
+function normalizeKoreaUrl(value) {
+    let url = (value || '').trim();
+    if (!url) return null;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = 'https://' + url;
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+// Open a link in the site's own Internet Explorer window
+// Sites that refuse to be shown inside another page (X-Frame-Options /
+// frame-ancestors). Browsers do not tell a page when a frame is blocked, so
+// these open in a new browser tab straight away.
+// Entries with a dot match that domain; entries without a dot match the
+// name with any extension (airbnb.com, airbnb.nl, ...).
+const NO_EMBED_SITES = [
+    'booking', 'airbnb', 'agoda', 'hotels.com', 'expedia', 'trip.com', 'tripadvisor',
+    'hostelworld', 'kkday.com', 'klook.com', 'getyourguide', 'viator.com', 'yanolja.com',
+    'marriott.com', 'hilton.com', 'ihg.com', 'accor.com', 'lottehotel.com', 'shillahotels.com',
+    'naver.com', 'naver.me', 'kakao.com', 'visitkorea.or.kr',
+    'instagram.com', 'facebook.com', 'youtube.com', 'youtu.be', 'goo.gl'
+];
+
+function blocksEmbedding(url) {
+    const { hostname, pathname } = new URL(url);
+    const host = hostname.toLowerCase();
+    // Google Maps blocks framing; the default Google search page does not
+    if (/(^|\.)google\.[a-z.]+$/.test(host) && (host.startsWith('maps.') || pathname.startsWith('/maps'))) return true;
+    return NO_EMBED_SITES.some(site => site.includes('.')
+        ? host === site || host.endsWith('.' + site)
+        : new RegExp(`(^|\\.)${site}\\.[a-z.]+$`).test(host));
+}
+
+// Open a link in the site's own Internet Explorer window, or in a new
+// browser tab when the site cannot be shown inside the page
+function openInSiteBrowser(value) {
+    const url = normalizeKoreaUrl(value);
+    if (!url) {
+        setKoreaStatus('That is not a valid web address.');
+        return;
+    }
+    if (blocksEmbedding(url)) {
+        window.open(url, '_blank', 'noopener');
+        setKoreaStatus(`${new URL(url).hostname} cannot be shown inside this page; opened in a new tab.`);
+        return;
+    }
+
+    openWindow('internet-explorer');
+    bringToFront('internet-explorer');
+    const win = document.getElementById('window-internet-explorer');
+    win.style.display = 'flex';
+    // Large enough to read a booking page, unless the user already resized it
+    if (!win.style.width && !win.classList.contains('maximized')) {
+        win.classList.add('ie-large');
+    }
+    win.querySelector('.ie-address-input').value = url;
+    document.getElementById('browser-frame-internet-explorer').src = url;
+
+    // Fallback for sites that are not on the list but still refuse
+    const status = win.querySelector('.ie-status-main span');
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Page not showing? Open in a new tab';
+    status.replaceChildren('Done - ', link);
+}
+
+function openInNewTab(value) {
+    const url = normalizeKoreaUrl(value);
+    if (url) window.open(url, '_blank', 'noopener');
+    else setKoreaStatus('That is not a valid web address.');
+}
+
+function koreaLinkButtons(inputSelector) {
+    return `<button type="button" class="win98-btn korea-small-btn" title="Open in Internet Explorer"
+                onclick="openInSiteBrowser(this.closest('.korea-link-row').querySelector('${inputSelector}').value)">Open</button>
+            <button type="button" class="win98-btn korea-icon-btn" title="Open in a new browser tab"
+                onclick="openInNewTab(this.closest('.korea-link-row').querySelector('${inputSelector}').value)">&#8599;</button>`;
+}
+
+function sortKoreaActivities(place) {
+    const key = a => a.date ? `${a.date} ${a.time || '99:99'}` : '9999';
+    place.activities.sort((x, y) => key(x).localeCompare(key(y)));
+}
+
+function renderKoreaActivities() {
+    const list = document.querySelector('#window-korea-plans .korea-activities');
+    if (!list) return;
+    const place = getKoreaPlace(koreaSelected);
+    sortKoreaActivities(place);
+
+    if (!place.activities.length) {
+        list.innerHTML = '<p class="korea-empty">No activities yet. Click "+ Add activity".</p>';
+        return;
+    }
+    list.innerHTML = place.activities.map((_, i) => `
+        <div class="korea-activity" data-index="${i}">
+            <input type="date" data-act="date" aria-label="Date">
+            <input type="time" data-act="time" aria-label="Time">
+            <input type="text" data-act="desc" placeholder="Description" aria-label="Description">
+            <button type="button" class="win98-btn korea-icon-btn" title="Remove activity" onclick="removeKoreaActivity(${i})">X</button>
+            <div class="korea-link-row">
+                <input type="url" data-act="url" placeholder="Website (optional)" aria-label="Website">
+                ${koreaLinkButtons('[data-act=url]')}
+            </div>
+        </div>`).join('');
+    // Values are set as properties, so nothing typed is ever parsed as HTML
+    list.querySelectorAll('.korea-activity').forEach(row => {
+        const act = place.activities[row.dataset.index];
+        row.querySelectorAll('[data-act]').forEach(input => { input.value = act[input.dataset.act] || ''; });
+    });
+}
+
+function addKoreaActivity() {
+    const place = getKoreaPlace(koreaSelected);
+    place.activities.push({ date: '', time: '', desc: '', url: '' });
+    koreaDirty = true;
+    setKoreaStatus('Unsaved changes');
+    renderKoreaActivities();
+    // New entries without a date are listed last
+    const rows = document.querySelectorAll('#window-korea-plans .korea-activity');
+    rows[rows.length - 1].querySelector('[data-act="date"]').focus();
+    updateKoreaPlaceMarks();
+}
+
+function removeKoreaActivity(index) {
+    const place = getKoreaPlace(koreaSelected);
+    const act = place.activities[index];
+    if (act && act.desc.trim() && !confirm(`Remove "${act.desc}"?`)) return;
+    place.activities.splice(index, 1);
+    koreaDirty = true;
+    setKoreaStatus('Unsaved changes');
+    renderKoreaActivities();
+    updateKoreaPlaceMarks();
 }
 
 function selectKoreaPlace(id) {
@@ -409,27 +576,47 @@ function selectKoreaPlace(id) {
             <h3 class="korea-detail-title">General notes</h3>
             <textarea class="korea-field korea-field-general" data-field="general" spellcheck="false"></textarea>`;
         detail.querySelector('textarea').value = koreaData.general;
-    } else {
-        const data = koreaData.places[id] || {};
-        detail.innerHTML = `
-            <h3 class="korea-detail-title">${place.name} <span>${place.ko}</span></h3>
-            ${KOREA_FIELDS.map(f => `
-                <label for="korea-${f.id}">${f.label}:</label>
-                <textarea class="korea-field" id="korea-${f.id}" data-field="${f.id}" rows="${f.rows}" spellcheck="false"></textarea>
-            `).join('')}`;
-        detail.querySelectorAll('textarea').forEach(t => { t.value = data[t.dataset.field] || ''; });
+        updateKoreaPlaceMarks();
+        return;
     }
+
+    const data = getKoreaPlace(id);
+    detail.innerHTML = `
+        <h3 class="korea-detail-title">${place.name} <span>${place.ko}</span></h3>
+        <fieldset class="korea-group">
+            <legend>Accommodation</legend>
+            <textarea class="korea-field" data-field="stay" rows="2" spellcheck="false" placeholder="Name, address, check-in..."></textarea>
+            <div class="korea-link-row">
+                <input type="url" class="korea-field" data-field="stayUrl" placeholder="Website (e.g. booking link)" aria-label="Accommodation website">
+                ${koreaLinkButtons('[data-field=stayUrl]')}
+            </div>
+        </fieldset>
+        <fieldset class="korea-group">
+            <legend>Activities</legend>
+            <div class="korea-activities"></div>
+            <button type="button" class="win98-btn korea-add-btn" onclick="addKoreaActivity()">+ Add activity</button>
+        </fieldset>
+        ${KOREA_TEXT_FIELDS.map(f => `
+            <label for="korea-${f.id}">${f.label}:</label>
+            <textarea class="korea-field" id="korea-${f.id}" data-field="${f.id}" rows="${f.rows}" spellcheck="false"></textarea>
+        `).join('')}`;
+    detail.querySelectorAll('[data-field]').forEach(el => { el.value = data[el.dataset.field] || ''; });
+    renderKoreaActivities();
     updateKoreaPlaceMarks();
 }
 
 function onKoreaInput(e) {
-    const field = e.target.dataset && e.target.dataset.field;
-    if (!field || !koreaData) return;
+    if (!koreaData || !e.target.dataset) return;
+    const { field, act } = e.target.dataset;
     if (field === 'general') {
         koreaData.general = e.target.value;
+    } else if (field) {
+        getKoreaPlace(koreaSelected)[field] = e.target.value;
+    } else if (act) {
+        const row = e.target.closest('.korea-activity');
+        getKoreaPlace(koreaSelected).activities[row.dataset.index][act] = e.target.value;
     } else {
-        koreaData.places[koreaSelected] = koreaData.places[koreaSelected] || {};
-        koreaData.places[koreaSelected][field] = e.target.value;
+        return;
     }
     koreaDirty = true;
     setKoreaStatus('Unsaved changes');
@@ -1035,6 +1222,8 @@ function navigateBrowser(inputElement) {
             targetUrl = 'https://' + targetUrl;
         }
         iframe.src = targetUrl;
+        const status = document.querySelector('#window-internet-explorer .ie-status-main span');
+        if (status) status.textContent = 'Done';
     }
 }
 

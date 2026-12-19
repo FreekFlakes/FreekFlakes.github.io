@@ -768,6 +768,20 @@ body {
     margin-left: 5px;
 }
 
+/* Internet Explorer opened from Korea.exe */
+.window-98.ie-large {
+    width: min(960px, 94vw);
+    height: min(680px, calc(100vh - 90px));
+    max-width: none;
+    max-height: none;
+}
+
+.window-98.ie-large .window-body {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+}
+
 .ie-body {
     flex-grow: 1;
     background-color: #fff;
@@ -806,6 +820,10 @@ body {
 
 .ie-status-main {
     flex-grow: 1;
+}
+
+.ie-status-main a {
+    color: #0000ee;
 }
 
 .ie-status-icon {
@@ -895,17 +913,32 @@ body {
     gap: 6px;
 }
 
+/* Korea.exe opens larger than other windows */
+#window-korea-plans {
+    width: min(980px, 96vw);
+    height: min(700px, calc(100vh - 90px));
+    max-width: none;
+    max-height: none;
+}
+
+#window-korea-plans .window-body {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+    overflow: hidden;
+}
+
 .korea-planner {
     display: flex;
     gap: 6px;
     padding: 4px;
-    height: 470px;
+    flex: 1;
     min-height: 0;
     font-size: 12px;
 }
 
 .korea-side {
-    width: 240px;
+    width: 280px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -923,7 +956,7 @@ body {
     display: block;
     width: 100%;
     height: auto;
-    max-height: 330px;
+    max-height: 400px;
 }
 
 .korea-map text {
@@ -979,7 +1012,8 @@ body {
 
 .korea-detail {
     flex-grow: 1;
-    min-width: 320px;
+    min-width: 420px;
+    padding-right: 4px;
     display: flex;
     flex-direction: column;
     gap: 3px;
@@ -1016,6 +1050,90 @@ body {
 .korea-field-general {
     flex-grow: 1;
     resize: none;
+}
+
+.korea-group {
+    border: 1px solid #808080;
+    box-shadow: 1px 1px #fff, inset 1px 1px #fff;
+    margin: 4px 0;
+    padding: 6px 8px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.korea-group legend {
+    /* Reset Bootstrap's large legend style */
+    float: none;
+    width: auto;
+    margin: 0;
+    padding: 0 3px;
+    font-size: 12px;
+    font-weight: bold;
+    line-height: inherit;
+}
+
+.korea-link-row {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+
+.korea-link-row input {
+    flex-grow: 1;
+}
+
+.korea-activities {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.korea-activity {
+    display: grid;
+    grid-template-columns: 130px 90px 1fr auto;
+    gap: 4px;
+    padding-bottom: 6px;
+    border-bottom: 1px dotted #808080;
+}
+
+.korea-activity .korea-link-row {
+    grid-column: 1 / -1;
+}
+
+.korea-activity input,
+.korea-link-row input {
+    height: 22px;
+    box-sizing: border-box;
+    font-size: 12px;
+    padding: 2px 4px;
+    border: none;
+    background: #fff;
+    box-shadow: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
+    outline: none;
+    min-width: 0;
+}
+
+.korea-small-btn {
+    min-width: 50px;
+    height: 22px;
+}
+
+.korea-icon-btn {
+    min-width: 24px;
+    width: 24px;
+    height: 22px;
+    padding: 0;
+}
+
+.korea-add-btn {
+    align-self: flex-start;
+    min-width: 110px;
+}
+
+.korea-empty {
+    margin: 0;
+    color: #555;
 }
 
 .korea-loading {

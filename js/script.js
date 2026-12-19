@@ -376,7 +376,7 @@ function newKoreaId() {
 
 // Normalise a stored location. Older versions kept one accommodation as
 // stay/stayUrl text and activities as one text field.
-function normalizeKoreaPlace(place) {
+function normalizeKoreaPlace(place, placeId = 'new') {
     place = place || {};
 
     let stays = place.stays;
@@ -392,14 +392,16 @@ function normalizeKoreaPlace(place) {
     }
     if (!Array.isArray(activities)) activities = [];
 
-    const withFields = (item, fields) => {
-        const out = { id: item.id || newKoreaId() };
+    // Items saved before they had ids get one from their position, so every
+    // parse of the same stored text gives the same ids (needed for merging)
+    const withFields = (item, fields, list, i) => {
+        const out = { id: item.id || `legacy-${placeId}-${list}-${i}` };
         fields.forEach(f => { out[f] = item[f] || ''; });
         return out;
     };
     return {
-        stays: stays.map(x => withFields(x, KOREA_STAY_FIELDS)),
-        activities: activities.map(x => withFields(x, KOREA_ACTIVITY_FIELDS)),
+        stays: stays.map((x, i) => withFields(x, KOREA_STAY_FIELDS, 'stay', i)),
+        activities: activities.map((x, i) => withFields(x, KOREA_ACTIVITY_FIELDS, 'act', i)),
         food: place.food || '',
         notes: place.notes || ''
     };
@@ -417,7 +419,7 @@ function parseKoreaContent(content) {
             data = { version: 2, general: content, places: {} }; // older plans were plain text
         }
     }
-    for (const id of Object.keys(data.places)) data.places[id] = normalizeKoreaPlace(data.places[id]);
+    for (const id of Object.keys(data.places)) data.places[id] = normalizeKoreaPlace(data.places[id], id);
     return data;
 }
 
@@ -531,7 +533,10 @@ function koreaLinkButtons(inputSelector) {
                 onclick="openInNewTab(this.closest('.korea-link-row').querySelector('${inputSelector}').value)">&#8599;</button>`;
 }
 
+let koreaEditSeq = 0;
+
 function markKoreaDirty() {
+    koreaEditSeq++;
     koreaDirty = true;
     setKoreaStatus('Unsaved changes');
     updateKoreaPlaceMarks();
@@ -692,6 +697,7 @@ function openKoreaActivity(placeId, actId) {
     const win = document.getElementById(`window-${appId}`);
     win.classList.add('korea-act-dialog');
     win.dataset.place = placeId;
+    win.dataset.actId = actId;
     // Open next to the Korea.exe window, slightly cascaded
     const main = document.getElementById('window-korea-plans');
     if (main) {
@@ -704,7 +710,8 @@ function openKoreaActivity(placeId, actId) {
 
     win.addEventListener('input', (e) => {
         const field = e.target.dataset && e.target.dataset.actfield;
-        if (!field) return;
+        const act = getKoreaPlace(placeId).activities.find(x => x.id === actId);
+        if (!field || !act) return;
         act[field] = e.target.value;
         if (field === 'desc') {
             const title = koreaActivityTitle(placeId, act);
@@ -910,19 +917,29 @@ async function openKoreaPlans() {
 // koreaVersion is its updated_at when we loaded or last saved it, so a save
 // can detect that someone else saved in between.
 let koreaVersion = null;
+let koreaBase = null;      // the plans as last loaded/saved: the base for merging
+let koreaSaving = false;
+
+function cloneKorea(value) {
+    return JSON.parse(JSON.stringify(value));
+}
 
 function koreaSavedText(row) {
     return `Last saved: ${formatKoreaTime(row.updated_at)}${row.updated_by_email ? ` by ${row.updated_by_email}` : ''}`;
 }
 
-async function loadKoreaTrip() {
-    const win = document.getElementById('window-korea-plans');
-    closeKoreaActivityWindows(); // they point at the data being replaced
-    const { data, error } = await getKoreaClient()
+async function fetchKoreaTrip() {
+    return getKoreaClient()
         .from('korea_trip')
         .select('content, updated_at, updated_by_email')
         .eq('id', 1)
         .maybeSingle();
+}
+
+async function loadKoreaTrip() {
+    const win = document.getElementById('window-korea-plans');
+    closeKoreaActivityWindows(); // they point at the data being replaced
+    const { data, error } = await fetchKoreaTrip();
 
     if (error) {
         setKoreaStatus(`Could not load plans: ${error.message}`);
@@ -932,6 +949,7 @@ async function loadKoreaTrip() {
 
     koreaVersion = data ? data.updated_at : null;
     koreaData = parseKoreaContent(data && data.content);
+    koreaBase = cloneKorea(koreaData);
     koreaDirty = false;
     selectKoreaPlace(koreaSelected);
     setKoreaStatus(data ? koreaSavedText(data) : 'New plan - not saved yet');
@@ -943,8 +961,150 @@ async function reloadKoreaPlans() {
     await loadKoreaTrip();
 }
 
+// ---- Merging: apply my changes on top of the latest saved version ----
+// base = what I loaded, mine = what I have now (changed in place),
+// theirs = what is saved now. Per field: what I changed wins, everything
+// else is taken from theirs. Items (accommodation, activities) match by id:
+// additions from both sides are kept; deleting something the other side
+// changed (or the other way round) asks first.
+
+function koreaItemLabel(placeId, list, item) {
+    const place = KOREA_PLACES.find(p => p.id === placeId);
+    const where = place ? place.name : placeId;
+    return list === 'stays'
+        ? `the accommodation "${item.name || item.checkIn || 'without a name'}" in ${where}`
+        : `the activity "${item.desc || '(no description)'}" in ${where}`;
+}
+
+function mergeKoreaInto(base, mine, theirs, who) {
+    let tookTheirs = false;
+    const val = (obj, f) => (obj && obj[f]) || '';
+    const FIELD_NAMES = {
+        general: 'General notes', food: 'Food & drink', notes: 'Notes', checkIn: 'Check-in', checkOut: 'Check-out',
+        name: 'Name and address', url: 'Website', date: 'Date', time: 'Time', desc: 'Description'
+    };
+    const short = text => (text.length > 120 ? `${text.slice(0, 120)}...` : text) || '(empty)';
+    // what: description of where the field is, used when both sides changed it
+    const takeField = (m, b, t, f, what) => {
+        const mv = val(m, f), bv = val(b, f), tv = val(t, f);
+        if (tv === mv || tv === bv) return;          // no change from them, or same as mine
+        if (mv === bv) {                             // only they changed it
+            m[f] = tv;
+            tookTheirs = true;
+            return;
+        }
+        // Both changed the same field to something different: ask
+        const keepMine = confirm(
+            `${who} also changed ${FIELD_NAMES[f] || f}${what ? ` of ${what}` : ''} after you opened the plans.\n\n` +
+            `Yours: ${short(mv)}\nTheirs: ${short(tv)}\n\n` +
+            `OK: keep your version.\nCancel: keep their version.`);
+        if (!keepMine) {
+            m[f] = tv;
+            tookTheirs = true;
+        }
+    };
+
+    takeField(mine, base, theirs, 'general');
+
+    const placeIds = new Set([...Object.keys(mine.places), ...Object.keys(theirs.places)]);
+    for (const pid of placeIds) {
+        const m = mine.places[pid] || (mine.places[pid] = normalizeKoreaPlace(null, pid));
+        const b = base.places[pid] || normalizeKoreaPlace(null, pid);
+        const t = theirs.places[pid] || normalizeKoreaPlace(null, pid);
+        const placeName = (KOREA_PLACES.find(p => p.id === pid) || { name: pid }).name;
+        takeField(m, b, t, 'food', placeName);
+        takeField(m, b, t, 'notes', placeName);
+
+        for (const [list, fields] of [['stays', KOREA_STAY_FIELDS], ['activities', KOREA_ACTIVITY_FIELDS]]) {
+            const B = new Map(b[list].map(x => [x.id, x]));
+            const T = new Map(t[list].map(x => [x.id, x]));
+            const M = new Map(m[list].map(x => [x.id, x]));
+            const same = (x, y) => fields.every(f => val(x, f) === val(y, f));
+            const result = [];
+
+            for (const item of m[list]) {
+                const bItem = B.get(item.id);
+                const tItem = T.get(item.id);
+                if (!bItem) { result.push(item); continue; }          // I added it
+                if (!tItem) {                                          // someone else deleted it
+                    if (same(item, bItem)) { tookTheirs = true; continue; }
+                    const keep = confirm(
+                        `${who} deleted ${koreaItemLabel(pid, list, item)}, but you changed it.\n\n` +
+                        `OK: keep it with your changes.\nCancel: delete it.`);
+                    if (keep) result.push(item); else tookTheirs = true;
+                    continue;
+                }
+                fields.forEach(f => takeField(item, bItem, tItem, f, koreaItemLabel(pid, list, item))); // both have it
+                result.push(item);
+            }
+            for (const bItem of b[list]) {                             // I deleted it
+                const tItem = T.get(bItem.id);
+                if (M.has(bItem.id) || !tItem || same(tItem, bItem)) continue;
+                const del = confirm(
+                    `${who} changed ${koreaItemLabel(pid, list, tItem)} after you opened the plans.\n\n` +
+                    `OK: delete it anyway.\nCancel: keep their version.`);
+                if (!del) { result.push(cloneKorea(tItem)); tookTheirs = true; }
+            }
+            for (const tItem of t[list]) {                             // someone else added it
+                if (!B.has(tItem.id) && !M.has(tItem.id)) {
+                    result.push(cloneKorea(tItem));
+                    tookTheirs = true;
+                }
+            }
+            m[list] = result;
+        }
+    }
+    return tookTheirs;
+}
+
+// Show merged changes without losing the cursor of the field being edited
+function refreshKoreaView() {
+    const main = document.getElementById('window-korea-plans');
+    if (!main) return;
+    const active = document.activeElement;
+    let restore = null;
+    if (main.contains(active) && active.dataset) {
+        const key = ['field', 'stay'].find(k => active.dataset[k]);
+        if (key) {
+            const row = active.closest('[data-id]');
+            restore = { sel: `[data-${key}="${active.dataset[key]}"]`, rowId: row && row.dataset.id, start: active.selectionStart, end: active.selectionEnd };
+        }
+    }
+    selectKoreaPlace(koreaSelected);
+    if (restore) {
+        const scope = restore.rowId ? main.querySelector(`[data-id="${restore.rowId}"]`) : main;
+        const el = scope && scope.querySelector(restore.sel);
+        if (el) {
+            el.focus();
+            try { el.setSelectionRange(restore.start, restore.end); } catch (e) { /* date inputs */ }
+        }
+    }
+
+    document.querySelectorAll('.korea-act-dialog').forEach(win => {
+        const act = koreaData.places[win.dataset.place] &&
+            koreaData.places[win.dataset.place].activities.find(x => x.id === win.dataset.actId);
+        const appId = win.id.replace('window-', '');
+        if (!act) {                     // deleted by someone else
+            closeWindow(appId);
+            delete appContent[appId];
+            return;
+        }
+        // Only fields whose data changed differ (typing updates the data at once),
+        // so this never overwrites something the user is still typing
+        win.querySelectorAll('[data-actfield]').forEach(input => {
+            const value = act[input.dataset.actfield];
+            if (input.value === value) return;
+            const focused = input === document.activeElement;
+            input.value = value;
+            if (focused) {
+                try { input.setSelectionRange(value.length, value.length); } catch (e) { /* date inputs */ }
+            }
+        });
+    });
+}
+
 async function saveKoreaPlans() {
-    if (!koreaData) return;
+    if (!koreaData || koreaSaving) return;
 
     const client = getKoreaClient();
     const { data: sessionData } = await client.auth.getSession();
@@ -953,47 +1113,59 @@ async function saveKoreaPlans() {
         return;
     }
 
+    koreaSaving = true;
     setKoreaStatus('Saving...');
-    const content = JSON.stringify(koreaData);
-    // Only overwrite the version we loaded; otherwise someone else saved in between
-    const query = koreaVersion === null
-        ? client.from('korea_trip').insert({ id: 1, content })
-        : client.from('korea_trip').update({ content }).eq('id', 1).eq('updated_at', koreaVersion);
-    const { data, error } = await query.select('updated_at, updated_by_email');
+    let mergedFrom = null;
+    try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            // 1. Get the latest saved version
+            const { data: latest, error: loadError } = await fetchKoreaTrip();
+            if (loadError) {
+                setKoreaStatus(`Could not save: ${loadError.message}`);
+                return;
+            }
 
-    const conflict = (error && error.code === '23505') || (!error && data.length === 0);
-    if (conflict) {
-        await resolveKoreaConflict();
-        return;
-    }
-    if (error) {
-        setKoreaStatus(`Could not save: ${error.message}`);
-        return;
-    }
-    koreaVersion = data[0].updated_at;
-    koreaDirty = false;
-    setKoreaStatus(koreaSavedText(data[0]));
-}
+            // 2. Someone else saved since we loaded: merge their changes in
+            if (latest && latest.updated_at !== koreaVersion) {
+                const who = latest.updated_by_email || 'Someone else';
+                const theirs = parseKoreaContent(latest.content);
+                if (mergeKoreaInto(koreaBase, koreaData, theirs, who)) mergedFrom = who;
+                koreaBase = theirs;          // my changes now sit on top of theirs
+                koreaVersion = latest.updated_at;
+            }
 
-async function resolveKoreaConflict() {
-    const { data: latest } = await getKoreaClient()
-        .from('korea_trip')
-        .select('updated_at, updated_by_email')
-        .eq('id', 1)
-        .maybeSingle();
-    const who = (latest && latest.updated_by_email) || 'Someone else';
-    const when = latest ? ` at ${formatKoreaTime(latest.updated_at)}` : '';
+            // 3. Write, but only over the version we just merged with
+            const content = JSON.stringify(koreaData);
+            const seq = koreaEditSeq;
+            if (latest && content === latest.content) {
+                koreaBase = cloneKorea(koreaData);
+                koreaDirty = koreaEditSeq !== seq;
+                refreshKoreaView();
+                setKoreaStatus(koreaSavedText(latest) + (mergedFrom ? ' (loaded their changes)' : ''));
+                return;
+            }
+            const query = latest
+                ? client.from('korea_trip').update({ content }).eq('id', 1).eq('updated_at', latest.updated_at)
+                : client.from('korea_trip').insert({ id: 1, content });
+            const { data, error } = await query.select('updated_at, updated_by_email');
 
-    const overwrite = confirm(
-        `${who} saved the plans${when}, after you opened them.\n\n` +
-        `OK: save your version anyway (their changes will be replaced).\n` +
-        `Cancel: do not save. Use "Reload" to see their version (your unsaved changes will be lost).`);
+            const raced = (error && error.code === '23505') || (!error && data.length === 0);
+            if (raced) continue;             // someone saved in the meantime: merge again
+            if (error) {
+                setKoreaStatus(`Could not save: ${error.message}`);
+                return;
+            }
 
-    if (overwrite && latest) {
-        koreaVersion = latest.updated_at;
-        await saveKoreaPlans();
-    } else {
-        setKoreaStatus(`Not saved: ${who} saved newer changes. Use Reload to see them.`);
+            koreaVersion = data[0].updated_at;
+            koreaBase = parseKoreaContent(content);
+            koreaDirty = koreaEditSeq !== seq;   // still dirty if typed during the save
+            if (mergedFrom) refreshKoreaView();
+            setKoreaStatus(koreaSavedText(data[0]) + (mergedFrom ? ` (merged with changes by ${mergedFrom})` : ''));
+            return;
+        }
+        setKoreaStatus('Could not save: the plans keep changing. Please try again.');
+    } finally {
+        koreaSaving = false;
     }
 }
 
@@ -1002,6 +1174,7 @@ async function koreaLogOff() {
     koreaDirty = false;
     closeWindow('korea-plans');
     koreaData = null;
+    koreaBase = null;
     koreaVersion = null;
     const client = getKoreaClient();
     if (client) await client.auth.signOut();

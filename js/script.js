@@ -252,6 +252,43 @@ const appContent = {
             </div>
         `
     },
+    'korea-login': {
+        title: 'Korea.exe - Log On',
+        icon: 'https://win98icons.alexmeub.com/icons/png/key_win-0.png',
+        type: 'dialog',
+        render: () => `
+            <form class="korea-login" onsubmit="event.preventDefault(); koreaLogin(this);">
+                <div class="korea-login-top">
+                    <img src="https://win98icons.alexmeub.com/icons/png/key_win-0.png" width="32" height="32">
+                    <p>Type a user name and password to open your Korea travel plans.</p>
+                </div>
+                <div class="korea-login-fields">
+                    <label for="korea-user">User name:</label>
+                    <input type="text" id="korea-user" name="user" value="Traveler" autocomplete="username">
+                    <label for="korea-password">Password:</label>
+                    <input type="password" id="korea-password" name="password" autocomplete="current-password" autofocus>
+                </div>
+                <p class="korea-login-status" aria-live="polite"></p>
+                <div class="korea-login-buttons">
+                    <button type="submit" class="win98-btn">OK</button>
+                    <button type="button" class="win98-btn" onclick="closeWindow('korea-login')">Cancel</button>
+                </div>
+            </form>
+        `
+    },
+    'korea-plans': {
+        title: 'Korea.exe - Travel Plans',
+        icon: 'https://win98icons.alexmeub.com/icons/png/world-0.png',
+        type: 'notepad',
+        render: () => `
+            <div class="menu-bar">
+                <div class="menu-item">File</div>
+                <div class="menu-item">View</div>
+                <div class="menu-item" onclick="closeWindow('korea-plans')">Log Off</div>
+            </div>
+            <div class="notepad-body korea-plans-body"></div>
+        `
+    },
     'update-complete': {
         title: 'Windows Update',
         icon: 'https://win98icons.alexmeub.com/icons/png/msg_information-0.png',
@@ -269,6 +306,64 @@ const appContent = {
         `
     }
 };
+
+// Korea.exe: the plans are stored encrypted (AES-GCM, key from PBKDF2-SHA256)
+// in korea/plans.enc.json and are only decrypted in the browser.
+// Create that file with tools/encrypt_korea.py.
+function base64ToBytes(b64) {
+    return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+}
+
+async function decryptKoreaPlans(password) {
+    const response = await fetch('korea/plans.enc.json', { cache: 'no-store' });
+    if (!response.ok) throw new Error('missing');
+    const payload = await response.json();
+
+    const baseKey = await crypto.subtle.importKey(
+        'raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey(
+        { name: 'PBKDF2', hash: 'SHA-256', salt: base64ToBytes(payload.salt), iterations: payload.iterations },
+        baseKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+
+    let plain;
+    try {
+        plain = await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv: base64ToBytes(payload.iv) }, key, base64ToBytes(payload.data));
+    } catch (e) {
+        throw new Error('password');
+    }
+    return new TextDecoder().decode(plain);
+}
+
+async function koreaLogin(form) {
+    const status = form.querySelector('.korea-login-status');
+    const passwordInput = form.querySelector('input[name="password"]');
+    const buttons = form.querySelectorAll('button');
+
+    if (!window.crypto || !crypto.subtle) {
+        status.textContent = 'This browser cannot decrypt the plans (HTTPS required).';
+        return;
+    }
+
+    status.textContent = 'Verifying password...';
+    buttons.forEach(b => b.disabled = true);
+    try {
+        const text = await decryptKoreaPlans(passwordInput.value);
+        closeWindow('korea-login');
+        closeWindow('korea-plans');
+        openWindow('korea-plans');
+        // textContent, so the plans are never interpreted as HTML
+        document.querySelector('#window-korea-plans .korea-plans-body').textContent = text;
+    } catch (e) {
+        status.textContent = e.message === 'password'
+            ? 'The password is incorrect. Please try again.'
+            : 'No travel plans found on this computer.';
+        passwordInput.value = '';
+        passwordInput.focus();
+    } finally {
+        buttons.forEach(b => b.disabled = false);
+    }
+}
 
 function openWindow(appId) {
     // Check if already open
@@ -319,6 +414,10 @@ function openWindow(appId) {
     taskbarItem.innerHTML = `<img src="${app.icon}"> ${app.title}`;
     taskbarItem.onclick = () => toggleWindow(appId);
     taskbarApps.appendChild(taskbarItem);
+
+    // autofocus is ignored for content inserted after page load
+    const autofocusEl = win.querySelector('[autofocus]');
+    if (autofocusEl) autofocusEl.focus();
 }
 
 function closeWindow(appId) {

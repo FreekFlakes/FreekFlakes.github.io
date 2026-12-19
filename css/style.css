@@ -844,3 +844,58 @@ body {
     95% { width: 100%; }
     100% { width: 100%; }
 }
+/* Korea.exe log on dialog */
+.korea-login {
+    width: 360px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 12px;
+}
+
+.korea-login-top {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+}
+
+.korea-login-top p {
+    margin: 0;
+}
+
+.korea-login-fields {
+    display: grid;
+    grid-template-columns: 80px 1fr;
+    gap: 8px;
+    align-items: center;
+    padding-left: 44px;
+}
+
+.korea-login-fields input {
+    height: 21px;
+    font-size: 12px;
+    padding: 2px 4px;
+    background: #fff;
+    border: none;
+    box-shadow: inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
+    outline: none;
+}
+
+.korea-login-status {
+    min-height: 15px;
+    margin: 0;
+    padding-left: 44px;
+    color: #800000;
+}
+
+.korea-login-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.korea-plans-body {
+    min-width: 480px;
+    min-height: 320px;
+}
